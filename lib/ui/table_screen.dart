@@ -1,0 +1,682 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../engine/engine.dart';
+import 'board_themes.dart';
+import 'theme.dart';
+import 'widgets/dice_view.dart';
+import 'widgets/effects.dart';
+import 'widgets/game_widgets.dart';
+
+enum _Mood { neutral, win, loss }
+
+/// Solo table: you + 4 bots, the game is the banker.
+class TableScreen extends StatefulWidget {
+  final RulePack rules;
+  final BoardTheme boardTheme;
+  const TableScreen({
+    super.key,
+    required this.rules,
+    this.boardTheme = kNumbersTheme,
+  });
+
+  @override
+  State<TableScreen> createState() => _TableScreenState();
+}
+
+class _TableScreenState extends State<TableScreen> {
+  static const String me = 'you';
+  static const List<int> chips = [10, 25, 50, 100];
+  static const List<Color> _rings = [
+    Color(0xFF42A5F5),
+    Color(0xFFFF7043),
+    Color(0xFF66BB6A),
+    Color(0xFFBA68C8),
+  ];
+
+  final Random _rng = Random();
+  final List<Player> _players = [];
+  final Map<String, BotStrategy> _strategies = {};
+  late final GameTable _table;
+
+  int _chip = 10;
+  List<int> _dice = [1, 2, 3, 4, 5, 6];
+  bool _rolling = false;
+  bool _showResult = false;
+  RoundOutcome? _last;
+  Map<String, int>? _frozenCoins; // hides results until dice stop
+  String _message = 'Pick a chip, tap a number to bet';
+  _Mood _mood = _Mood.neutral;
+  Timer? _timer;
+  Timer? _burstTimer;
+  Timer? _fxTimer;
+
+  // Animation state
+  int _round = 0; // bumps every roll, re-triggers pop animations
+  int _tick = 0;
+  int _landed = 6; // dice that have stopped this roll
+  bool _celebrate = false;
+  int? _burst; // "+150" amount while the burst is on screen
+  bool _jackpot = false;
+
+  bool get _isClassic => widget.rules is ClassicRules;
+  // Pictures only in Classic; Bazar needs numbers to add up.
+  BoardTheme get _theme => _isClassic ? widget.boardTheme : kNumbersTheme;
+  Player get _you => _players.first;
+
+  @override
+  void initState() {
+    super.initState();
+    _players.add(Player(id: me, name: 'You', coins: 1000));
+    for (final p in BotPersonality.values) {
+      _players.add(
+          Player(id: p.name, name: kBotNames[p]!, coins: 1000, isBot: true));
+      _strategies[p.name] = BotStrategy.of(p);
+    }
+    _table = GameTable(rules: widget.rules, players: _players);
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _burstTimer?.cancel();
+    _fxTimer?.cancel();
+    super.dispose();
+  }
+
+  // ---------- game actions ----------
+
+  int _coins(Player p) => _frozenCoins?[p.id] ?? p.coins;
+
+  int _myBetOn(String option) => _table.currentBets
+      .where((b) => b.playerId == me && b.option == option)
+      .fold(0, (s, b) => s + b.amount);
+
+  int get _myTotalBet => _table.currentBets
+      .where((b) => b.playerId == me)
+      .fold(0, (s, b) => s + b.amount);
+
+  void _snack(String msg) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+          content: Text(msg), duration: const Duration(milliseconds: 1200)));
+  }
+
+  void _bet(String option) {
+    if (_rolling) return;
+    try {
+      _table.placeBet(me, option, _chip);
+    } on BetException catch (e) {
+      _snack(e.message);
+      return;
+    }
+    setState(() {
+      _showResult = false;
+      _mood = _Mood.neutral;
+      _message = 'Total bet: 🪙 $_myTotalBet';
+    });
+  }
+
+  void _clear() {
+    if (_rolling) return;
+    setState(() {
+      _table.clearBets(me);
+      _mood = _Mood.neutral;
+      _message = 'Bets cleared';
+    });
+  }
+
+  void _roll() {
+    if (_rolling) return;
+    if (_myTotalBet == 0) {
+      _snack('Tap a number to place a bet first');
+      return;
+    }
+    for (final p in _players.where((p) => p.isBot)) {
+      placeBotBets(_table, p, _strategies[p.id]!, rng: _rng);
+    }
+    _frozenCoins = {for (final p in _players) p.id: p.coins};
+    final outcome = _table.rollAndSettle();
+    _round++;
+
+    setState(() {
+      _rolling = true;
+      _showResult = false;
+      _landed = 0;
+      _tick = 0;
+      _celebrate = false;
+      _burst = null;
+      _mood = _Mood.neutral;
+      _message = 'Rolling…';
+    });
+    HapticFeedback.lightImpact();
+
+    // Dice tumble, then land one by one, then the reveal.
+    _timer = Timer.periodic(const Duration(milliseconds: 70), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      _tick++;
+      final landNow = _tick >= 12 && _tick.isEven && _landed < 6;
+      if (landNow) HapticFeedback.selectionClick();
+      setState(() {
+        if (landNow) _landed++;
+        _dice = [
+          for (var i = 0; i < 6; i++)
+            i < _landed ? outcome.dice[i] : _rng.nextInt(6) + 1,
+        ];
+      });
+      if (_landed == 6 && _tick >= 28) {
+        t.cancel();
+        _reveal(outcome);
+      }
+    });
+  }
+
+  void _reveal(RoundOutcome outcome) {
+    final net = outcome.netByPlayer[me] ?? 0;
+    final jackpot = _isJackpot(outcome);
+    setState(() {
+      _rolling = false;
+      _showResult = true;
+      _frozenCoins = null;
+      _last = outcome;
+      _jackpot = jackpot;
+      _mood = net > 0 ? _Mood.win : (net < 0 ? _Mood.loss : _Mood.neutral);
+      _message = _resultText(outcome);
+      _celebrate = net > 0;
+      _burst = net > 0 ? net : null;
+    });
+    if (net > 0) {
+      HapticFeedback.heavyImpact();
+    } else if (net < 0) {
+      HapticFeedback.mediumImpact();
+    }
+    _burstTimer?.cancel();
+    _burstTimer = Timer(Duration(milliseconds: jackpot ? 2600 : 1500), () {
+      if (mounted) setState(() => _burst = null);
+    });
+    _fxTimer?.cancel();
+    _fxTimer = Timer(Duration(milliseconds: jackpot ? 3500 : 2500), () {
+      if (mounted) setState(() => _celebrate = false);
+    });
+  }
+
+  bool _isJackpot(RoundOutcome o) =>
+      _isClassic &&
+      o.results.any((r) =>
+          r.bet.playerId == me &&
+          ClassicRules.countMatches(int.parse(r.bet.option), o.dice) == 6);
+
+  bool get _iWonSomething =>
+      _last != null &&
+      _last!.results.any((r) => r.bet.playerId == me && r.won);
+
+  int _wonOn(String option) => _last == null
+      ? 0
+      : _last!.results
+          .where((r) => r.bet.playerId == me && r.bet.option == option && r.won)
+          .fold(0, (s, r) => s + r.net);
+
+  String _resultText(RoundOutcome o) {
+    final net = o.netByPlayer[me] ?? 0;
+    final jackpot = _isJackpot(o);
+    final total = _isClassic ? '' : '  •  Total ${BazarRules.total(o.dice)}';
+    if (jackpot) return '🎉 JACKPOT! +$net coins';
+    if (net > 0) return 'You won +$net coins! 🎉$total';
+    if (net < 0) return 'You lost ${-net} coins$total';
+    return 'No change$total';
+  }
+
+  bool _isWinningDie(int face) =>
+      _isClassic &&
+      _showResult &&
+      _last != null &&
+      _last!.results
+          .any((r) => r.bet.playerId == me && r.bet.option == '$face') &&
+      ClassicRules.countMatches(face, _last!.dice) >= 2;
+
+  // ---------- UI ----------
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Stack(
+        children: [
+          Container(
+            decoration: const BoxDecoration(gradient: kBackground),
+            child: SafeArea(
+              child: Column(
+                children: [
+                  _header(),
+                  _botsRow(),
+                  _diceMat(),
+                  _resultBanner(),
+                  Expanded(child: _board()),
+                  _historyStrip(),
+                  _controls(),
+                ],
+              ),
+            ),
+          ),
+          if (_celebrate)
+            Positioned.fill(
+              child: Confetti(
+                  key: ValueKey('confetti-$_round'),
+                  seed: _round,
+                  jackpot: _jackpot),
+            ),
+          if (_burst != null)
+            Positioned.fill(
+              child: WinBurst(
+                  key: ValueKey('burst-$_round'),
+                  amount: _burst!,
+                  jackpot: _jackpot),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _header() => Padding(
+        padding: const EdgeInsets.fromLTRB(4, 4, 12, 0),
+        child: Row(
+          children: [
+            IconButton(
+              icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white),
+              onPressed: () => Navigator.of(context).maybePop(),
+            ),
+            Expanded(
+              child: Text(
+                widget.rules.name,
+                style: const TextStyle(
+                  color: GColors.turmeric,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ),
+            AnimatedCoins(value: _coins(_you)),
+          ],
+        ),
+      );
+
+  Widget _botsRow() {
+    final bots = _players.where((p) => p.isBot).toList();
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        children: [
+          for (var i = 0; i < bots.length; i++)
+            PlayerBadge(
+              name: bots[i].name,
+              coins: _coins(bots[i]),
+              ring: _rings[i % _rings.length],
+              net: _showResult ? _last?.netByPlayer[bots[i].id] : null,
+              popKey: _round,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _diceMat() {
+    final shake = _rolling
+        ? Offset(sin(_tick * 1.9) * 3, cos(_tick * 2.7) * 2)
+        : Offset.zero;
+    return Transform.translate(
+      offset: shake,
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 12),
+        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
+        decoration: BoxDecoration(
+          gradient: const RadialGradient(
+            colors: [Color(0xFF388E3C), GColors.felt],
+            radius: 1.2,
+          ),
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(
+            color: _mood == _Mood.win ? Colors.white : GColors.turmeric,
+            width: 3,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: _mood == _Mood.win
+                  ? GColors.turmeric.withValues(alpha: 0.7)
+                  : Colors.black54,
+              blurRadius: _mood == _Mood.win ? 24 : 12,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              runSpacing: 8,
+              children: [for (var i = 0; i < 6; i++) _die(i)],
+            ),
+            if (_showResult && _last != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: PopIn(
+                  key: ValueKey('summary-$_round'),
+                  child: _rollSummary(_last!),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _die(int i) {
+    final d = _dice[i];
+    final landed = i < _landed;
+    final win = _isWinningDie(d);
+    final dim = _isClassic && _showResult && _iWonSomething && !win;
+    final art = _theme.art(d);
+    Widget face = DiceFace(
+      value: d,
+      size: 42,
+      highlight: win,
+      picture: art == null ? null : FaceArtView(art: art, size: 30),
+    );
+    if (_rolling && !landed) {
+      face = Transform.rotate(angle: _rng.nextDouble() * 2 * pi, child: face);
+    }
+    return TweenAnimationBuilder<double>(
+      key: ValueKey('land-$_round-$i-$landed'),
+      tween: Tween(begin: landed && _rolling ? 1.5 : 1.0, end: 1.0),
+      duration: const Duration(milliseconds: 380),
+      curve: Curves.bounceOut,
+      builder: (_, s, c) => Transform.scale(scale: s, child: c),
+      child: AnimatedOpacity(
+        opacity: dim ? 0.35 : 1,
+        duration: const Duration(milliseconds: 300),
+        child: AnimatedSlide(
+          offset: win ? const Offset(0, -0.12) : Offset.zero,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOutBack,
+          child: AnimatedScale(
+            scale: win ? 1.18 : 1.0,
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeOutBack,
+            child: face,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// "3 ×3  •  5 ×2" for Classic, "Total 27 → PEDDA BAZAR" for Bazar.
+  Widget _rollSummary(RoundOutcome o) {
+    if (!_isClassic) {
+      final t = BazarRules.total(o.dice);
+      final side = t <= 20
+          ? 'CHINNA BAZAR'
+          : (t >= 22 ? 'PEDDA BAZAR' : 'HOUSE WINS');
+      final colors = t <= 20
+          ? kOptionColors['chinna']!
+          : (t >= 22 ? kOptionColors['pedda']! : const [Colors.grey, Colors.black54]);
+      return _pill('Total $t  →  $side', colors);
+    }
+    final pairs = <MapEntry<int, int>>[
+      for (var f = 1; f <= 6; f++)
+        if (ClassicRules.countMatches(f, o.dice) >= 2)
+          MapEntry(f, ClassicRules.countMatches(f, o.dice)),
+    ]..sort((a, b) => b.value.compareTo(a.value));
+    if (pairs.isEmpty) {
+      return _pill('No pairs this roll', const [Colors.white24, Colors.white10]);
+    }
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      alignment: WrapAlignment.center,
+      children: [
+        for (final e in pairs)
+          _pill('${_theme.art(e.key)?.emoji ?? e.key}  ×${e.value}',
+              kOptionColors['${e.key}']!),
+      ],
+    );
+  }
+
+  Widget _pill(String text, List<Color> colors) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(colors: colors),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.white70),
+        ),
+        child: Text(text,
+            style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w900,
+                fontSize: 14)),
+      );
+
+  Widget _resultBanner() {
+    final colors = switch (_mood) {
+      _Mood.win => const [Color(0xFF00E676), Color(0xFF00897B)],
+      _Mood.loss => const [Color(0xFFE53935), Color(0xFF8E0000)],
+      _Mood.neutral => const [Colors.white12, Colors.white10],
+    };
+    return Shake(
+      key: ValueKey('shake-$_round-${_mood.name}'),
+      active: _mood == _Mood.loss,
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 300),
+        transitionBuilder: (c, a) => ScaleTransition(
+          scale: Tween(begin: 0.85, end: 1.0).animate(a),
+          child: FadeTransition(opacity: a, child: c),
+        ),
+        child: Container(
+          key: ValueKey(_message),
+          margin: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+          width: double.infinity,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(colors: colors),
+            borderRadius: BorderRadius.circular(14),
+            boxShadow: _mood == _Mood.win
+                ? [
+                    BoxShadow(
+                        color: GColors.win.withValues(alpha: 0.6),
+                        blurRadius: 16)
+                  ]
+                : null,
+          ),
+          child: Text(
+            _message,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _board() {
+    if (_isClassic) {
+      return GridView.count(
+        crossAxisCount: 3,
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+        mainAxisSpacing: 12,
+        crossAxisSpacing: 12,
+        childAspectRatio: 1.05,
+        children: [
+          for (var i = 1; i <= 6; i++)
+            _theme.isNumbers
+                ? _tile('$i', '$i', null, 52)
+                : _tile('$i', _theme.art(i)!.label, null, 13,
+                    art: FaceArtView(art: _theme.art(i)!, size: 52)),
+        ],
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+      child: Row(
+        children: [
+          Expanded(
+              child: _tile(
+                  BazarRules.chinna, 'Chinna\nBazar', 'Total 6 – 20', 30)),
+          const SizedBox(width: 12),
+          Expanded(
+              child: _tile(
+                  BazarRules.pedda, 'Pedda\nBazar', 'Total 22 – 36', 30)),
+        ],
+      ),
+    );
+  }
+
+  Widget _tile(String option, String title, String? subtitle, double size,
+      {Widget? art}) {
+    String? badge;
+    var glow = false;
+    var dim = false;
+    int? winAmount;
+    if (_showResult && _last != null) {
+      final won = _wonOn(option);
+      var hit = false;
+      if (_isClassic) {
+        final n = ClassicRules.countMatches(int.parse(option), _last!.dice);
+        hit = n >= 2;
+        if (hit) badge = '×$n';
+      } else {
+        hit = _table.rules.payoutFor(
+                Bet(playerId: me, option: option, amount: 1), _last!.dice) >
+            0;
+        if (hit) badge = 'WIN';
+      }
+      glow = won > 0;
+      winAmount = won > 0 ? won : null;
+      dim = !hit;
+    }
+    return NumberTile(
+      key: ValueKey('tile-$option'),
+      option: option,
+      title: title,
+      subtitle: subtitle,
+      art: art,
+      titleSize: size,
+      myBet: _myBetOn(option),
+      badge: badge,
+      glow: glow,
+      dim: dim,
+      winAmount: winAmount,
+      onTap: () => _bet(option),
+    );
+  }
+
+  Widget _historyStrip() {
+    final h = _table.history.reversed.skip(_rolling ? 1 : 0).take(5).toList();
+    return SizedBox(
+      height: 32,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        children: [
+          const Center(
+            child: Text('✅ Fair rolls:  ',
+                style: TextStyle(color: Colors.white70, fontSize: 12)),
+          ),
+          for (final o in h)
+            Container(
+              margin: const EdgeInsets.only(right: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              decoration: BoxDecoration(
+                color: Colors.white10,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.white24),
+              ),
+              child: Center(
+                child: Text(
+                  _isClassic
+                      ? o.dice.join(' ')
+                      : '${o.dice.join(' ')} = ${BazarRules.total(o.dice)}',
+                  style: const TextStyle(color: Colors.white, fontSize: 12),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _controls() {
+    final broke = _you.coins < _table.minBet && _myTotalBet == 0 && !_rolling;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+      decoration: const BoxDecoration(
+        color: Color(0xFF2A0A0A),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        boxShadow: [BoxShadow(color: Colors.black54, blurRadius: 10)],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              for (final c in chips)
+                CoinChip(
+                  key: ValueKey('chip-$c'),
+                  value: c,
+                  selected: _chip == c,
+                  onTap: () => setState(() => _chip = c),
+                ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (broke)
+            GoldButton(
+              label: 'GET 500 FREE COINS',
+              icon: Icons.card_giftcard,
+              onPressed: () => setState(() {
+                _you.coins += 500;
+                _mood = _Mood.neutral;
+                _message = 'Free 500 coins added! 🎁';
+              }),
+            )
+          else
+            Row(
+              children: [
+                SizedBox(
+                  height: 58,
+                  child: OutlinedButton(
+                    onPressed: _rolling ? null : _clear,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Colors.white38, width: 2),
+                      shape: const StadiumBorder(),
+                    ),
+                    child: const Text('CLEAR',
+                        style: TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: GoldButton(
+                    label: _rolling ? 'ROLLING…' : 'ROLL 🎲',
+                    onPressed: _rolling ? null : _roll,
+                  ),
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}
