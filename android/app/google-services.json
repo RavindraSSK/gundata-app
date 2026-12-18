@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1098645540836",
+    "project_id": "gundata-23f8e",
+    "storage_bucket": "gundata-23f8e.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1098645540836:android:17d3263bcbc63e9fa041f1",
+        "android_client_info": {
+          "package_name": "com.ravindrassk.gundata"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCIPU9VZZ6dM0jBt_9SsLB5uIgm69bbv7M"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

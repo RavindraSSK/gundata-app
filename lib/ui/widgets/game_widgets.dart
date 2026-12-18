@@ -283,20 +283,29 @@ class GoldButton extends StatelessWidget {
             borderRadius: BorderRadius.circular(height / 2),
             onTap: onPressed,
             child: Center(
-              child: Row(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (icon != null) ...[
                     Icon(icon, color: Colors.black87),
                     const SizedBox(width: 8),
                   ],
-                  Text(label,
-                      style: const TextStyle(
-                          color: Colors.black87,
-                          fontSize: 20,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 1)),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(label,
+                          maxLines: 1,
+                          style: const TextStyle(
+                              color: Colors.black87,
+                              fontSize: 20,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 1)),
+                    ),
+                  ),
                 ],
+              ),
               ),
             ),
           ),

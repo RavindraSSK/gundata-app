@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../engine/engine.dart';
+import '../online/room_entry_screen.dart';
 import 'board_themes.dart';
 import 'family_setup_screen.dart';
 import 'my_photos_screen.dart';
@@ -54,6 +55,21 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _openRoom({required bool create}) {
+    // My Photos live only on this phone, so online rooms use Numbers instead.
+    final themeId = _themeId == 'photos' ? 'numbers' : _themeId;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => RoomEntryScreen(
+          create: create,
+          mode: _mode,
+          themeId: themeId,
+        ),
+      ),
+    );
+  }
+
+  // ignore: unused_element
   void _comingSoon(String what) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -144,7 +160,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     physics: const NeverScrollableScrollPhysics(),
                     mainAxisSpacing: 10,
                     crossAxisSpacing: 10,
-                    childAspectRatio: 1.8,
+                    childAspectRatio: 1.55,
                     children: [for (final t in _themes) _themeCard(t)],
                   ),
                 ),
@@ -170,7 +186,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         title: 'Create Room',
                         subtitle: 'Get a code',
                         color: const Color(0xFF43A047),
-                        onTap: () => _comingSoon('Create Room'),
+                        onTap: () => _openRoom(create: true),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -180,7 +196,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         title: 'Join Room',
                         subtitle: 'Enter a code',
                         color: const Color(0xFF1E88E5),
-                        onTap: () => _comingSoon('Join Room'),
+                        onTap: () => _openRoom(create: false),
                       ),
                     ),
                   ],
@@ -229,7 +245,7 @@ class _HomeScreenState extends State<HomeScreen> {
       onTap: () => setState(() => _mode = value),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
-        height: 96,
+        constraints: const BoxConstraints(minHeight: 96),
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
           gradient: LinearGradient(

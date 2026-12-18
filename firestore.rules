@@ -1,0 +1,66 @@
+rules_version = '2';
+
+// Gundata online rooms.
+// - Anyone signed in (anonymous is fine) can read a room if they know its code.
+// - Only the host can change game state (rounds, dice, coins).
+// - Other players can only: join/leave themselves, edit THEIR OWN bets
+//   while betting is open, and mark THEMSELVES ready.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /rooms/{code} {
+
+      function signedIn() {
+        return request.auth != null;
+      }
+
+      function isHost() {
+        return resource.data.hostId == request.auth.uid;
+      }
+
+      function onlyMyKey(field) {
+        return request.resource.data[field]
+                 .diff(resource.data[field])
+                 .affectedKeys()
+                 .hasOnly([request.auth.uid]);
+      }
+
+      function playerChangeOk() {
+        let uid = request.auth.uid;
+        let before = resource.data.players;
+        let after = request.resource.data.players;
+        return !(uid in after)                                // leaving
+          || (!(uid in before)                                // joining
+              && after[uid].coins == 1000
+              && before.size() < 8)
+          || (uid in before && after[uid] == before[uid]);    // unchanged
+      }
+
+      function betsOk() {
+        return request.resource.data.bets == resource.data.bets
+          || resource.data.status == 'betting';
+      }
+
+      allow read: if signedIn();
+
+      allow create: if signedIn()
+        && request.resource.data.hostId == request.auth.uid
+        && request.resource.data.status == 'lobby'
+        && request.resource.data.players.keys().hasOnly([request.auth.uid]);
+
+      allow update: if signedIn() && resource.data.status != 'closed' && (
+        isHost()
+        || (
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['players', 'bets', 'ready'])
+          && onlyMyKey('players')
+          && onlyMyKey('bets')
+          && onlyMyKey('ready')
+          && playerChangeOk()
+          && betsOk()
+        )
+      );
+
+      allow delete: if false;
+    }
+  }
+}

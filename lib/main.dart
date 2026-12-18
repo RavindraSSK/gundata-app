@@ -1,9 +1,17 @@
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
+import 'firebase_options.dart';
 import 'ui/home_screen.dart';
 import 'ui/theme.dart';
 
-void main() => runApp(const GundataApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
+  runApp(const GundataApp());
+}
 
 class GundataApp extends StatelessWidget {
   const GundataApp({super.key});

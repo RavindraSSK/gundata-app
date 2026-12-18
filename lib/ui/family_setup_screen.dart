@@ -72,11 +72,12 @@ class _FamilySetupScreenState extends State<FamilySetupScreen> {
                         color: Colors.white),
                     onPressed: () => Navigator.of(context).maybePop(),
                   ),
-                  const Text('👨‍👩‍👧  Family Mode',
+                  const Expanded(child: Text('👨‍👩‍👧  Family Mode',
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                           color: GColors.turmeric,
                           fontSize: 20,
-                          fontWeight: FontWeight.w900)),
+                          fontWeight: FontWeight.w900))),
                 ],
               ),
               Expanded(

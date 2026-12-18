@@ -85,11 +85,12 @@ class _MyPhotosScreenState extends State<MyPhotosScreen> {
                         color: Colors.white),
                     onPressed: () => Navigator.pop(context),
                   ),
-                  const Text('📷  My Photos',
+                  const Expanded(child: Text('📷  My Photos',
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                           color: GColors.turmeric,
                           fontSize: 20,
-                          fontWeight: FontWeight.w900)),
+                          fontWeight: FontWeight.w900))),
                 ],
               ),
               const Padding(
