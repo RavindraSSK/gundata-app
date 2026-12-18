@@ -25,7 +25,7 @@ Every Sankranti, villages across Andhra Pradesh and Telangana gather around **Gu
 **Gundata** turns that tradition into a polished, fair, family-friendly mobile game:
 
 - 🏡 **Play at home** with family on one phone, or against AI bots
-- 🌍 **Play across distances** — relatives in the US and in the village on the same board *(online rooms — in progress)*
+- 🌍 **Play across distances** — relatives in the US and in the village on the same board, with a room code
 - 🪙 **Virtual coins only** — no real money, no cash-out, ever
 
 > This is also my end-to-end product build: game design → rules engine → AI agents → UX/animation → testing → store launch.
@@ -46,6 +46,8 @@ Every Sankranti, villages across Andhra Pradesh and Telangana gather around **Gu
 | 🖼️ **Board themes** | 4 themes | **Numbers** · **Cinema Stars** (original characters) · **Sankranti Village** (Kodi, Gangireddu, Gaali Patam…) · **My Photos** |
 | 📷 **My Photos** | Each player picks 6 photos from their gallery | Become dice faces & board tiles · stored only on device |
 | ✅ **Fair-play trust** | "Fair rolls" history strip | Secure RNG · last 50 rolls kept for transparency |
+| 👨‍👩‍👧 **Family Mode** | 2–8 players on one phone | Turn-by-turn betting · rotating 👑 banker · winner burst |
+| 🌐 **Online rooms** | Create / Join with a 6-letter code | Live sync on Firebase · WhatsApp invite · synced dice reveal on every phone · secure rules |
 | 🧪 **Testing** | Unit + widget tests | Engine, bots (300-round simulations), UI flows |
 
 ---
@@ -105,7 +107,7 @@ flowchart LR
 | Animations | Implicit animations, custom painters, particle confetti |
 | Storage | `shared_preferences` (on-device) |
 | Media | `image_picker` |
-| Online *(next)* | Firebase Auth · Firestore · Cloud Functions |
+| Online | Firebase Anonymous Auth · Cloud Firestore (live rooms) · security rules |
 | Ads *(planned)* | AdMob rewarded ads |
 
 ---
@@ -155,11 +157,12 @@ flutter run -d chrome     # play in the browser
 - [x] Modern festive UI + result animations
 - [x] Board themes + My Photos
 
-### Phase 2 — Play together 🔄 *(next)*
-- [ ] **Online rooms** — Create Room → share code on WhatsApp → friends Join
-- [ ] **Private family rooms** — 2–8 players, host controls, rotating banker
-- [ ] **Family Mode** — pass-and-play on one phone, no internet needed
-- [ ] Server-authoritative dice rolls (anti-cheat)
+### Phase 2 — Play together ✅
+- [x] **Online rooms** — Create Room → share code on WhatsApp → friends Join
+- [x] **Private family rooms** — 2–8 players, host controls, rotating banker
+- [x] **Family Mode** — pass-and-play on one phone, no internet needed
+- [x] Firestore security rules (players can only touch their own bets)
+- [ ] Server-authoritative dice rolls via Cloud Functions (anti-cheat for public tables)
 
 ### Phase 3 — Feel & polish
 - [ ] Realistic 3D dice physics
