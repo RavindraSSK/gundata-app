@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Online rooms (Firebase) need internet in release builds -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
-        android:label="gundata"
+        android:label="Gundata"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
