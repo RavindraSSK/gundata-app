@@ -26,6 +26,18 @@ const Map<String, List<Color>> kOptionColors = {
   'pedda': [Color(0xFFFF7043), Color(0xFFBF360C)],
 };
 
+/// Ring colors for up to 8 players.
+const List<Color> kPlayerColors = [
+  Color(0xFF42A5F5),
+  Color(0xFFFF7043),
+  Color(0xFF66BB6A),
+  Color(0xFFBA68C8),
+  Color(0xFFFFCA28),
+  Color(0xFF26C6DA),
+  Color(0xFFEC407A),
+  Color(0xFF8D6E63),
+];
+
 /// Coin chip colors by value.
 const Map<int, Color> kChipColors = {
   10: Color(0xFF1E88E5),

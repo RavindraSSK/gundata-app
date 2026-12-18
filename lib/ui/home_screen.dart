@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../engine/engine.dart';
 import 'board_themes.dart';
+import 'family_setup_screen.dart';
 import 'my_photos_screen.dart';
 import 'photo_store.dart';
 import 'table_screen.dart';
@@ -190,7 +191,12 @@ class _HomeScreenState extends State<HomeScreen> {
                   title: 'Family Mode',
                   subtitle: 'Everyone on one phone • rotating banker',
                   color: const Color(0xFF8E24AA),
-                  onTap: () => _comingSoon('Family Mode'),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => FamilySetupScreen(
+                          rules: _rules, boardTheme: _theme),
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 28),
                 const Text(

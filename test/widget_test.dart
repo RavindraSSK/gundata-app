@@ -82,4 +82,36 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('My Photos  (tap to add)'), findsOneWidget);
   });
+
+  testWidgets('Family Mode: set up, take turns, roll', (tester) async {
+    phoneSize(tester);
+    await tester.pumpWidget(const GundataApp());
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Family Mode'));
+    await tester.tap(find.text('Family Mode'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('START GAME'));
+    await tester.pumpAndSettle();
+
+    // Rotating banker: Player 1 is banker, Player 2 bets first.
+    expect(find.textContaining("Player 2's turn"), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('tile-3')));
+    await tester.pump();
+    await tester.tap(find.text('DONE ✓'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining("Player 3's turn"), findsOneWidget);
+    await tester.tap(find.text('DONE ✓'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('DONE ✓'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('ROLL 🎲'));
+    for (var i = 0; i < 25; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('NEXT ROUND ▶'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+  });
 }
