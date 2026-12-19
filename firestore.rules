@@ -18,8 +18,8 @@ service cloud.firestore {
       }
 
       function onlyMyKey(field) {
-        return request.resource.data[field]
-                 .diff(resource.data[field])
+        return request.resource.data.get(field, {})
+                 .diff(resource.data.get(field, {}))
                  .affectedKeys()
                  .hasOnly([request.auth.uid]);
       }
@@ -51,8 +51,9 @@ service cloud.firestore {
         isHost()
         || (
           request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['players', 'bets', 'ready'])
+            .hasOnly(['players', 'bets', 'ready', 'reactions'])
           && onlyMyKey('players')
+          && onlyMyKey('reactions')
           && onlyMyKey('bets')
           && onlyMyKey('ready')
           && playerChangeOk()

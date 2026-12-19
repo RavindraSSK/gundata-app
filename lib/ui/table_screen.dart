@@ -3,13 +3,17 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:sensors_plus/sensors_plus.dart';
 
 import '../engine/engine.dart';
 import 'board_themes.dart';
+import 'sound_fx.dart';
 import 'theme.dart';
+import 'wallet.dart';
 import 'widgets/dice_view.dart';
 import 'widgets/effects.dart';
 import 'widgets/game_widgets.dart';
+import 'widgets/juice.dart';
 
 enum _Mood { neutral, win, loss }
 
@@ -62,6 +66,19 @@ class _TableScreenState extends State<TableScreen> {
   int? _burst; // "+150" amount while the burst is on screen
   bool _jackpot = false;
 
+  // Shake-to-roll + juice
+  bool _shaking = false;
+  bool _bowlDown = false;
+  bool _slowMo = false;
+  Timer? _shakeTimer;
+  Timer? _releaseTimer;
+  StreamSubscription<UserAccelerometerEvent>? _accelSub;
+  final CoinFlights _flights = CoinFlights();
+  final GlobalKey _layerKey = GlobalKey();
+  final GlobalKey _walletKey = GlobalKey();
+  final Map<String, GlobalKey> _tileKeys = {};
+  final Map<int, GlobalKey> _chipKeys = {for (final c in chips) c: GlobalKey()};
+
   bool get _isClassic => widget.rules is ClassicRules;
   // Pictures only in Classic; Bazar needs numbers to add up.
   BoardTheme get _theme => _isClassic ? widget.boardTheme : kNumbersTheme;
@@ -77,10 +94,43 @@ class _TableScreenState extends State<TableScreen> {
       _strategies[p.name] = BotStrategy.of(p);
     }
     _table = GameTable(rules: widget.rules, players: _players);
+    Wallet.load().then((c) {
+      if (mounted) setState(() => _you.coins = c);
+    });
+    _listenForPhoneShake();
+  }
+
+  void _listenForPhoneShake() {
+    if (!Juice.sensors) return;
+    try {
+      _accelSub = userAccelerometerEventStream(
+        samplingPeriod: SensorInterval.gameInterval,
+      ).listen(
+        (e) {
+          final force = sqrt(e.x * e.x + e.y * e.y + e.z * e.z);
+          if (force > 14) _onPhoneShake();
+        },
+        onError: (_) {},
+        cancelOnError: true,
+      );
+    } catch (_) {
+      // no motion sensor (e.g. desktop browser) — buttons still work
+    }
+  }
+
+  void _onPhoneShake() {
+    if (_rolling || _myTotalBet == 0) return;
+    if (!_shaking) _startShake();
+    _releaseTimer?.cancel();
+    _releaseTimer = Timer(const Duration(milliseconds: 450), _release);
   }
 
   @override
   void dispose() {
+    _shakeTimer?.cancel();
+    _releaseTimer?.cancel();
+    _accelSub?.cancel();
+    _flights.dispose();
     _timer?.cancel();
     _burstTimer?.cancel();
     _fxTimer?.cancel();
@@ -114,6 +164,10 @@ class _TableScreenState extends State<TableScreen> {
       _snack(e.message);
       return;
     }
+    SoundFx.chip();
+    final from = centerIn(_chipKeys[_chip]!, _layerKey);
+    final to = centerIn(_tileKeys[option] ?? GlobalKey(), _layerKey);
+    if (from != null && to != null) _flights.launch(from, to);
     setState(() {
       _showResult = false;
       _mood = _Mood.neutral;
@@ -130,22 +184,74 @@ class _TableScreenState extends State<TableScreen> {
     });
   }
 
-  void _roll() {
-    if (_rolling) return;
+  // Tap ROLL: a short shake, then throw.
+  void _tapRoll() {
+    if (!_startShake()) return;
+    _releaseTimer?.cancel();
+    _releaseTimer = Timer(const Duration(milliseconds: 650), _release);
+  }
+
+  /// Bowl comes down over the dice and rattles. Returns false if not allowed.
+  bool _startShake() {
+    if (_rolling || _shaking) return false;
     if (_myTotalBet == 0) {
       _snack('Tap a number to place a bet first');
-      return;
+      return false;
     }
+    setState(() {
+      _shaking = true;
+      _bowlDown = true;
+      _showResult = false;
+      _mood = _Mood.neutral;
+      _message = '🥣 Shaking the gundu…';
+    });
+    SoundFx.roll();
+    _shakeTimer?.cancel();
+    _shakeTimer = Timer.periodic(const Duration(milliseconds: 60), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      if (t.tick % 3 == 0) HapticFeedback.selectionClick();
+      setState(() => _tick++);
+    });
+    return true;
+  }
+
+  /// Bowl lifts, dice spill out.
+  void _release() {
+    if (!_shaking) return;
+    _shakeTimer?.cancel();
+    _releaseTimer?.cancel();
+    _shaking = false;
+    _roll();
+  }
+
+  void _roll() {
+    if (_rolling) return;
     for (final p in _players.where((p) => p.isBot)) {
       placeBotBets(_table, p, _strategies[p.id]!, rng: _rng);
     }
+    final myBets =
+        _table.currentBets.where((b) => b.playerId == me).toList();
     _frozenCoins = {for (final p in _players) p.id: p.coins};
     final outcome = _table.rollAndSettle();
     _round++;
 
+    // Near-miss: does the LAST die decide what I win?
+    int myPayout(List<int> dice) => myBets.fold(
+        0, (s, b) => s + widget.rules.payoutFor(b, dice));
+    final firstFive = outcome.dice.sublist(0, 5);
+    final decisive = {
+      for (var v = 1; v <= 6; v++) myPayout([...firstFive, v]),
+    }.length > 1;
+    final lastLandTick = decisive ? 34 : 18;
+
     setState(() {
       _rolling = true;
+      _bowlDown = false;
       _showResult = false;
+      _slowMo = false;
       _landed = 0;
       _tick = 0;
       _celebrate = false;
@@ -155,23 +261,43 @@ class _TableScreenState extends State<TableScreen> {
     });
     HapticFeedback.lightImpact();
 
-    // Dice tumble, then land one by one, then the reveal.
+    // Dice spill and tumble, land one by one; maybe a slow-mo last die.
     _timer = Timer.periodic(const Duration(milliseconds: 70), (t) {
       if (!mounted) {
         t.cancel();
         return;
       }
       _tick++;
-      final landNow = _tick >= 12 && _tick.isEven && _landed < 6;
-      if (landNow) HapticFeedback.selectionClick();
+      final landNow = (_landed < 5 && _tick >= 8 && _tick.isEven) ||
+          (_landed == 5 && _tick >= lastLandTick);
+      if (landNow) {
+        HapticFeedback.selectionClick();
+        SoundFx.land();
+      }
+      final heartbeat = decisive &&
+          _landed == 5 &&
+          !landNow &&
+          _tick > 18 &&
+          (_tick - 18) % 5 == 0;
+      if (heartbeat) {
+        HapticFeedback.heavyImpact();
+        SoundFx.heartbeat();
+      }
       setState(() {
         if (landNow) _landed++;
+        _slowMo = decisive && _landed == 5;
+        if (_slowMo) _message = '🤞 Last die decides it…';
         _dice = [
           for (var i = 0; i < 6; i++)
-            i < _landed ? outcome.dice[i] : _rng.nextInt(6) + 1,
+            if (i < _landed)
+              outcome.dice[i]
+            else if (_slowMo && i == 5 && _tick % 3 != 0)
+              _dice[i]
+            else
+              _rng.nextInt(6) + 1,
         ];
       });
-      if (_landed == 6 && _tick >= 28) {
+      if (_landed == 6 && _tick >= lastLandTick + 8) {
         t.cancel();
         _reveal(outcome);
       }
@@ -194,8 +320,28 @@ class _TableScreenState extends State<TableScreen> {
     });
     if (net > 0) {
       HapticFeedback.heavyImpact();
+      jackpot ? SoundFx.jackpot() : SoundFx.win();
     } else if (net < 0) {
       HapticFeedback.mediumImpact();
+      SoundFx.lose();
+    }
+    Wallet.save(_you.coins);
+    // Winnings fly from the winning tiles into your wallet.
+    if (net > 0) {
+      Future.delayed(const Duration(milliseconds: 380), () {
+        if (!mounted) return;
+        final to = centerIn(_walletKey, _layerKey);
+        for (final r in outcome.results.where(
+            (r) => r.bet.playerId == me && r.won)) {
+          final from = centerIn(_tileKeys[r.bet.option] ?? GlobalKey(), _layerKey);
+          if (from != null && to != null) {
+            _flights.launch(from, to, count: (2 + r.net ~/ 40).clamp(2, 10));
+          }
+        }
+        Future.delayed(const Duration(milliseconds: 600), () {
+          if (mounted) SoundFx.coin();
+        });
+      });
     }
     _burstTimer?.cancel();
     _burstTimer = Timer(Duration(milliseconds: jackpot ? 2600 : 1500), () {
@@ -248,22 +394,36 @@ class _TableScreenState extends State<TableScreen> {
     return Scaffold(
       body: Stack(
         children: [
-          Container(
-            decoration: const BoxDecoration(gradient: kBackground),
-            child: SafeArea(
-              child: Column(
+          CameraShake(
+            active: _jackpot && _showResult,
+            shakeKey: 'cam-$_round',
+            child: Container(
+              decoration: const BoxDecoration(gradient: kBackground),
+              child: Stack(
                 children: [
-                  _header(),
-                  _botsRow(),
-                  _diceMat(),
-                  _resultBanner(),
-                  Expanded(child: _board()),
-                  _historyStrip(),
-                  _controls(),
+                  const Positioned.fill(child: AmbientSky()),
+                  SafeArea(
+                    child: Column(
+                      children: [
+                        _header(),
+                        _botsRow(),
+                        _diceMat(),
+                        _resultBanner(),
+                        Expanded(child: _board()),
+                        _historyStrip(),
+                        _controls(),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),
           ),
+          Positioned.fill(
+            child: CoinFlightLayer(key: _layerKey, flights: _flights),
+          ),
+          if (_jackpot && _burst != null)
+            Positioned.fill(child: GoldFlash(flashKey: 'flash-$_round')),
           if (_celebrate)
             Positioned.fill(
               child: Confetti(
@@ -301,7 +461,10 @@ class _TableScreenState extends State<TableScreen> {
                 ),
               ),
             ),
-            AnimatedCoins(value: _coins(_you)),
+            KeyedSubtree(
+              key: _walletKey,
+              child: AnimatedCoins(value: _coins(_you)),
+            ),
           ],
         ),
       );
@@ -327,7 +490,7 @@ class _TableScreenState extends State<TableScreen> {
   }
 
   Widget _diceMat() {
-    final shake = _rolling
+    final shake = (_rolling || _shaking)
         ? Offset(sin(_tick * 1.9) * 3, cos(_tick * 2.7) * 2)
         : Offset.zero;
     return Transform.translate(
@@ -358,11 +521,29 @@ class _TableScreenState extends State<TableScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Wrap(
-              alignment: WrapAlignment.center,
-              spacing: 8,
-              runSpacing: 8,
-              children: [for (var i = 0; i < 6; i++) _die(i)],
+            Stack(
+              clipBehavior: Clip.none,
+              alignment: Alignment.bottomCenter,
+              children: [
+                AnimatedOpacity(
+                  opacity: _bowlDown ? 0 : 1,
+                  duration: const Duration(milliseconds: 200),
+                  child: Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [for (var i = 0; i < 6; i++) _die(i)],
+                  ),
+                ),
+                Positioned(
+                  bottom: -8,
+                  child: GunduBowl(
+                    visible: _bowlDown,
+                    shaking: _shaking,
+                    tick: _tick,
+                  ),
+                ),
+              ],
             ),
             if (_showResult && _last != null)
               Padding(
@@ -384,21 +565,20 @@ class _TableScreenState extends State<TableScreen> {
     final win = _isWinningDie(d);
     final dim = _isClassic && _showResult && _iWonSomething && !win;
     final art = _theme.art(d);
-    Widget face = DiceFace(
+    final tumbling = _rolling && !landed;
+    final slowLast = _slowMo && i == 5;
+    final face = TumblingDie(
       value: d,
       size: 42,
+      tumbling: tumbling,
+      seed: _round * 1009 + i * 97 + (slowLast ? _tick ~/ 3 : _tick),
+      landKey: 'land-$_round-$i',
       highlight: win,
       picture: art == null ? null : FaceArtView(art: art, size: 30),
     );
-    if (_rolling && !landed) {
-      face = Transform.rotate(angle: _rng.nextDouble() * 2 * pi, child: face);
-    }
-    return TweenAnimationBuilder<double>(
-      key: ValueKey('land-$_round-$i-$landed'),
-      tween: Tween(begin: landed && _rolling ? 1.5 : 1.0, end: 1.0),
-      duration: const Duration(milliseconds: 380),
-      curve: Curves.bounceOut,
-      builder: (_, s, c) => Transform.scale(scale: s, child: c),
+    return AnimatedScale(
+      scale: slowLast ? 1.35 : 1.0,
+      duration: const Duration(milliseconds: 250),
       child: AnimatedOpacity(
         opacity: dim ? 0.35 : 1,
         duration: const Duration(milliseconds: 300),
@@ -564,7 +744,9 @@ class _TableScreenState extends State<TableScreen> {
       winAmount = won > 0 ? won : null;
       dim = !hit;
     }
-    return NumberTile(
+    return KeyedSubtree(
+      key: _tileKeys.putIfAbsent(option, () => GlobalKey()),
+      child: NumberTile(
       key: ValueKey('tile-$option'),
       option: option,
       title: title,
@@ -577,6 +759,7 @@ class _TableScreenState extends State<TableScreen> {
       dim: dim,
       winAmount: winAmount,
       onTap: () => _bet(option),
+      ),
     );
   }
 
@@ -631,11 +814,14 @@ class _TableScreenState extends State<TableScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
               for (final c in chips)
-                CoinChip(
-                  key: ValueKey('chip-$c'),
-                  value: c,
-                  selected: _chip == c,
-                  onTap: () => setState(() => _chip = c),
+                KeyedSubtree(
+                  key: _chipKeys[c],
+                  child: CoinChip(
+                    key: ValueKey('chip-$c'),
+                    value: c,
+                    selected: _chip == c,
+                    onTap: () => setState(() => _chip = c),
+                  ),
                 ),
             ],
           ),
@@ -646,6 +832,8 @@ class _TableScreenState extends State<TableScreen> {
               icon: Icons.card_giftcard,
               onPressed: () => setState(() {
                 _you.coins += 500;
+                Wallet.save(_you.coins);
+                SoundFx.coin();
                 _mood = _Mood.neutral;
                 _message = 'Free 500 coins added! 🎁';
               }),
@@ -668,12 +856,24 @@ class _TableScreenState extends State<TableScreen> {
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: GoldButton(
-                    label: _rolling ? 'ROLLING…' : 'ROLL 🎲',
-                    onPressed: _rolling ? null : _roll,
+                  child: GestureDetector(
+                    onLongPressStart: (_) => _startShake(),
+                    onLongPressEnd: (_) => _release(),
+                    child: GoldButton(
+                      label: _rolling
+                          ? 'ROLLING…'
+                          : (_shaking ? 'SHAKING… 🥣' : 'ROLL 🎲'),
+                      onPressed: (_rolling || _shaking) ? null : _tapRoll,
+                    ),
                   ),
                 ),
               ],
+            ),
+          if (!broke)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text('Tap • hold to shake • or shake your phone 📳',
+                  style: TextStyle(color: Colors.white54, fontSize: 11)),
             ),
         ],
       ),

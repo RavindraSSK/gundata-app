@@ -6,10 +6,12 @@ import 'package:flutter/services.dart';
 
 import '../engine/engine.dart';
 import '../ui/board_themes.dart';
+import '../ui/sound_fx.dart';
 import '../ui/theme.dart';
 import '../ui/widgets/dice_view.dart';
 import '../ui/widgets/effects.dart';
 import '../ui/widgets/game_widgets.dart';
+import '../ui/widgets/juice.dart';
 import 'room_service.dart';
 
 /// Live online room: lobby -> betting -> result, synced through Firestore.
@@ -41,6 +43,14 @@ class _RoomScreenState extends State<RoomScreen> {
   bool _celebrate = false;
   Timer? _timer;
   Timer? _fxTimer;
+
+  // Floating reactions
+  static const List<String> _reactionChoices = ['😂', '🔥', '😭', '🙏', '🎉', 'Rendu! ✌️'];
+  final List<FloatingReaction> _floating = [];
+  final Map<String, int> _seenReaction = {};
+  bool _reactionsPrimed = false;
+  int _nextReactionId = 0;
+  final Random _reactRng = Random();
 
   @override
   void dispose() {
@@ -90,6 +100,7 @@ class _RoomScreenState extends State<RoomScreen> {
         _celebrate = false;
       });
       HapticFeedback.lightImpact();
+      SoundFx.roll();
       _timer = Timer.periodic(const Duration(milliseconds: 70), (t) {
         if (!mounted) {
           t.cancel();
@@ -97,7 +108,10 @@ class _RoomScreenState extends State<RoomScreen> {
         }
         _tick++;
         final landNow = _tick >= 12 && _tick.isEven && _landed < 6;
-        if (landNow) HapticFeedback.selectionClick();
+        if (landNow) {
+          HapticFeedback.selectionClick();
+          SoundFx.land();
+        }
         setState(() {
           if (landNow) _landed++;
           _dice = [
@@ -112,7 +126,12 @@ class _RoomScreenState extends State<RoomScreen> {
             _revealed = true;
             _celebrate = myNet > 0;
           });
-          if (myNet > 0) HapticFeedback.heavyImpact();
+          if (myNet > 0) {
+            HapticFeedback.heavyImpact();
+            SoundFx.win();
+          } else if (myNet < 0) {
+            SoundFx.lose();
+          }
           _fxTimer?.cancel();
           _fxTimer = Timer(const Duration(milliseconds: 2600), () {
             if (mounted) setState(() => _celebrate = false);
@@ -121,6 +140,48 @@ class _RoomScreenState extends State<RoomScreen> {
       });
     });
   }
+
+  // ---------- reactions ----------
+
+  void _watchReactions(Room room) {
+    final fresh = <FloatingReaction>[];
+    room.reactions.forEach((uid, r) {
+      if ((_seenReaction[uid] ?? 0) >= r.at) return;
+      _seenReaction[uid] = r.at;
+      if (!_reactionsPrimed) return; // don't replay old ones on open
+      final name = uid == _me ? 'You' : (room.players[uid]?.name ?? '');
+      fresh.add(FloatingReaction(
+          _nextReactionId++, '$name ${r.emoji}', _reactRng.nextDouble()));
+    });
+    _reactionsPrimed = true;
+    if (fresh.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() => _floating.addAll(fresh));
+    });
+  }
+
+  Widget _reactionBar(Room room) => SizedBox(
+        height: 40,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          children: [
+            for (final e in _reactionChoices)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ActionChip(
+                  label: Text(e, style: const TextStyle(fontSize: 16)),
+                  backgroundColor: Colors.white10,
+                  side: const BorderSide(color: Colors.white24),
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    RoomService.react(room.code, e).catchError((Object _) {});
+                  },
+                ),
+              ),
+          ],
+        ),
+      );
 
   // ---------- actions ----------
 
@@ -141,6 +202,7 @@ class _RoomScreenState extends State<RoomScreen> {
       return;
     }
     HapticFeedback.selectionClick();
+    SoundFx.chip();
     RoomService.placeBet(room.code, option, _chip)
         .catchError((Object e) => _snack('Bet failed: $e'));
   }
@@ -204,6 +266,7 @@ class _RoomScreenState extends State<RoomScreen> {
           body = _message('You are not in this room any more.');
         } else {
           _watchForResult(room);
+          _watchReactions(room);
           body = room.status == 'lobby' ? _lobby(room) : _game(room);
         }
         return Scaffold(
@@ -211,13 +274,28 @@ class _RoomScreenState extends State<RoomScreen> {
             children: [
               Container(
                 decoration: const BoxDecoration(gradient: kBackground),
-                child: SafeArea(
-                  child: Column(
-                    children: [
-                      _header(room),
-                      Expanded(child: body),
-                    ],
-                  ),
+                child: Stack(
+                  children: [
+                    const Positioned.fill(child: AmbientSky()),
+                    SafeArea(
+                      child: Column(
+                        children: [
+                          _header(room),
+                          Expanded(child: body),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Positioned.fill(
+                child: ReactionLayer(
+                  items: _floating,
+                  onDone: (id) {
+                    if (mounted) {
+                      setState(() => _floating.removeWhere((r) => r.id == id));
+                    }
+                  },
                 ),
               ),
               if (_celebrate)
@@ -400,6 +478,7 @@ class _RoomScreenState extends State<RoomScreen> {
         _diceMat(room),
         _banner(room),
         Expanded(child: _board(room)),
+        _reactionBar(room),
         _controls(room),
       ],
     );
@@ -492,26 +571,19 @@ class _RoomScreenState extends State<RoomScreen> {
         room.mode != 'bazar' &&
         ClassicRules.countMatches(d, room.dice) >= 2;
     final art = theme.art(d);
-    Widget face = DiceFace(
+    final face = TumblingDie(
       value: d,
       size: 42,
+      tumbling: _animating && !landed,
+      seed: _animRound * 1009 + i * 97 + _tick,
+      landKey: 'land-$_animRound-$i',
       highlight: hit,
       picture: art == null ? null : FaceArtView(art: art, size: 30),
     );
-    if (_animating && !landed) {
-      face = Transform.rotate(angle: _rng.nextDouble() * 2 * pi, child: face);
-    }
-    return TweenAnimationBuilder<double>(
-      key: ValueKey('land-$_animRound-$i-$landed'),
-      tween: Tween(begin: landed && _animating ? 1.5 : 1.0, end: 1.0),
-      duration: const Duration(milliseconds: 380),
-      curve: Curves.bounceOut,
-      builder: (_, s, c) => Transform.scale(scale: s, child: c),
-      child: AnimatedScale(
-        scale: hit ? 1.15 : 1.0,
-        duration: const Duration(milliseconds: 300),
-        child: face,
-      ),
+    return AnimatedScale(
+      scale: hit ? 1.15 : 1.0,
+      duration: const Duration(milliseconds: 300),
+      child: face,
     );
   }
 

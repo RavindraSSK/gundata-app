@@ -6,6 +6,10 @@ import 'board_themes.dart';
 import 'family_setup_screen.dart';
 import 'my_photos_screen.dart';
 import 'photo_store.dart';
+import 'sound_fx.dart';
+import 'wallet.dart';
+import 'widgets/effects.dart';
+import 'widgets/juice.dart';
 import 'table_screen.dart';
 import 'theme.dart';
 import 'widgets/game_widgets.dart';
@@ -26,12 +30,35 @@ class _HomeScreenState extends State<HomeScreen> {
   BoardTheme get _theme =>
       _themes.firstWhere((t) => t.id == _themeId, orElse: () => kNumbersTheme);
 
+  int? _coins;
+  ({int bonus, int streak})? _bonus;
+
   @override
   void initState() {
     super.initState();
     PhotoStore.load().then((p) {
       if (mounted) setState(() => _photos = p);
     });
+    SoundFx.loadSetting().then((_) {
+      if (mounted) setState(() {});
+    });
+    _initCoins();
+  }
+
+  Future<void> _initCoins() async {
+    final bonus = await Wallet.claimDailyBonus();
+    final coins = await Wallet.load();
+    if (!mounted) return;
+    setState(() {
+      _bonus = bonus;
+      _coins = coins;
+    });
+    if (bonus != null) SoundFx.coin();
+  }
+
+  Future<void> _refreshCoins() async {
+    final coins = await Wallet.load();
+    if (mounted) setState(() => _coins = coins);
   }
 
   Future<void> _editPhotos() async {
@@ -49,10 +76,12 @@ class _HomeScreenState extends State<HomeScreen> {
   RulePack get _rules => _mode == 'classic' ? ClassicRules() : BazarRules();
 
   void _playBots() {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-          builder: (_) => TableScreen(rules: _rules, boardTheme: _theme)),
-    );
+    Navigator.of(context)
+        .push(
+          MaterialPageRoute(
+              builder: (_) => TableScreen(rules: _rules, boardTheme: _theme)),
+        )
+        .then((_) => _refreshCoins());
   }
 
   void _openRoom({required bool create}) {
@@ -85,11 +114,53 @@ class _HomeScreenState extends State<HomeScreen> {
       body: Container(
         width: double.infinity,
         decoration: const BoxDecoration(gradient: kBackground),
-        child: SafeArea(
+        child: Stack(
+          children: [
+            const Positioned.fill(child: AmbientSky(opacity: 0.4)),
+            SafeArea(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
             child: Column(
               children: [
+                Row(
+                  children: [
+                    if (_coins != null) AnimatedCoins(value: _coins!),
+                    const Spacer(),
+                    IconButton(
+                      key: const ValueKey('sound-toggle'),
+                      tooltip: SoundFx.muted ? 'Sound off' : 'Sound on',
+                      icon: Icon(
+                        SoundFx.muted ? Icons.volume_off : Icons.volume_up,
+                        color: GColors.turmeric,
+                      ),
+                      onPressed: () async {
+                        await SoundFx.setMuted(!SoundFx.muted);
+                        if (mounted) setState(() {});
+                        SoundFx.chip();
+                      },
+                    ),
+                  ],
+                ),
+                if (_bonus != null)
+                  PopIn(
+                    child: Container(
+                      margin: const EdgeInsets.only(top: 6, bottom: 4),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 8),
+                      decoration: BoxDecoration(
+                        gradient: kGoldButton,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Text(
+                        '🎁 Daily bonus +${_bonus!.bonus} coins  •  Day ${_bonus!.streak} streak',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            color: Colors.black87,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 13),
+                      ),
+                    ),
+                  ),
                 const Text('🪁  🎲  🪁', style: TextStyle(fontSize: 36)),
                 const SizedBox(height: 6),
                 Text(
@@ -233,6 +304,8 @@ class _HomeScreenState extends State<HomeScreen> {
               ],
             ),
           ),
+        ),
+          ],
         ),
       ),
     );

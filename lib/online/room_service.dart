@@ -42,6 +42,7 @@ class Room {
   final Map<String, bool> ready;
   final List<int> dice;
   final Map<String, int> results; // uid -> net this round
+  final Map<String, ({String emoji, int at})> reactions; // uid -> latest
 
   const Room({
     required this.code,
@@ -57,6 +58,7 @@ class Room {
     required this.ready,
     required this.dice,
     required this.results,
+    this.reactions = const {},
   });
 
   factory Room.fromMap(Map<String, dynamic> d) {
@@ -88,6 +90,13 @@ class Room {
           .toList(),
       results: map(d['results'])
           .map((k, v) => MapEntry(k, (v as num?)?.toInt() ?? 0)),
+      reactions: map(d['reactions']).map((k, v) {
+        final r = map(v);
+        return MapEntry(k, (
+          emoji: (r['e'] as String?) ?? '',
+          at: (r['t'] as num?)?.toInt() ?? 0,
+        ));
+      }),
     );
   }
 
@@ -205,6 +214,14 @@ class RoomService {
 
   static Future<void> clearMyBets(String code) => _rooms.doc(code).update({
         FieldPath(['bets', uid!]): FieldValue.delete(),
+      });
+
+  static Future<void> react(String code, String emoji) =>
+      _rooms.doc(code).update({
+        FieldPath(['reactions', uid!]): {
+          'e': emoji,
+          't': DateTime.now().millisecondsSinceEpoch,
+        },
       });
 
   static Future<void> setReady(String code, bool ready) =>

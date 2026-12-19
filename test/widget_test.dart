@@ -1,10 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gundata/main.dart';
+import 'package:gundata/ui/sound_fx.dart';
+import 'package:gundata/ui/widgets/juice.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  setUp(() => SharedPreferences.setMockInitialValues({}));
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    SoundFx.enabled = false;
+    Juice.ambient = false;
+    Juice.sensors = false;
+  });
 
   void phoneSize(WidgetTester tester) {
     tester.view.physicalSize = const Size(1080, 2340);
@@ -44,7 +51,7 @@ void main() {
     expect(find.byKey(const ValueKey('mybet-3')), findsOneWidget);
 
     await tester.tap(find.text('ROLL 🎲'));
-    for (var i = 0; i < 25; i++) {
+    for (var i = 0; i < 50; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
     expect(find.textContaining(RegExp(r'won|lost|No change|JACKPOT')),

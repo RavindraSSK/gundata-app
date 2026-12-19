@@ -6,10 +6,12 @@ import 'package:flutter/services.dart';
 
 import '../engine/engine.dart';
 import 'board_themes.dart';
+import 'sound_fx.dart';
 import 'theme.dart';
 import 'widgets/dice_view.dart';
 import 'widgets/effects.dart';
 import 'widgets/game_widgets.dart';
+import 'widgets/juice.dart';
 
 enum _Phase { betting, rolling, result }
 
@@ -131,6 +133,7 @@ class _FamilyTableScreenState extends State<FamilyTableScreen> {
       return;
     }
     HapticFeedback.selectionClick();
+    SoundFx.chip();
     setState(() {});
   }
 
@@ -158,6 +161,7 @@ class _FamilyTableScreenState extends State<FamilyTableScreen> {
       _burstName = null;
     });
     HapticFeedback.lightImpact();
+    SoundFx.roll();
 
     _timer = Timer.periodic(const Duration(milliseconds: 70), (t) {
       if (!mounted) {
@@ -166,7 +170,10 @@ class _FamilyTableScreenState extends State<FamilyTableScreen> {
       }
       _tick++;
       final landNow = _tick >= 12 && _tick.isEven && _landed < 6;
-      if (landNow) HapticFeedback.selectionClick();
+      if (landNow) {
+        HapticFeedback.selectionClick();
+        SoundFx.land();
+      }
       setState(() {
         if (landNow) _landed++;
         _dice = [
@@ -201,7 +208,10 @@ class _FamilyTableScreenState extends State<FamilyTableScreen> {
         _burstAmount = best;
       }
     });
-    if (best > 0) HapticFeedback.heavyImpact();
+    if (best > 0) {
+      HapticFeedback.heavyImpact();
+      SoundFx.win();
+    }
     _burstTimer?.cancel();
     _burstTimer = Timer(const Duration(milliseconds: 1700), () {
       if (mounted) setState(() => _burstName = null);
@@ -230,17 +240,22 @@ class _FamilyTableScreenState extends State<FamilyTableScreen> {
         children: [
           Container(
             decoration: const BoxDecoration(gradient: kBackground),
-            child: SafeArea(
-              child: Column(
-                children: [
-                  _header(),
-                  _playersStrip(),
-                  _diceMat(),
-                  _banner(),
-                  Expanded(child: _board()),
-                  _controls(),
-                ],
-              ),
+            child: Stack(
+              children: [
+                const Positioned.fill(child: AmbientSky()),
+                SafeArea(
+                  child: Column(
+                    children: [
+                      _header(),
+                      _playersStrip(),
+                      _diceMat(),
+                      _banner(),
+                      Expanded(child: _board()),
+                      _controls(),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
           if (_celebrate)
@@ -369,26 +384,19 @@ class _FamilyTableScreenState extends State<FamilyTableScreen> {
         _isClassic &&
         _last != null &&
         ClassicRules.countMatches(d, _last!.dice) >= 2;
-    Widget face = DiceFace(
+    final face = TumblingDie(
       value: d,
       size: 42,
+      tumbling: rolling && !landed,
+      seed: _round * 1009 + i * 97 + _tick,
+      landKey: 'land-$_round-$i',
       highlight: hit,
       picture: art == null ? null : FaceArtView(art: art, size: 30),
     );
-    if (rolling && !landed) {
-      face = Transform.rotate(angle: _rng.nextDouble() * 2 * pi, child: face);
-    }
-    return TweenAnimationBuilder<double>(
-      key: ValueKey('land-$_round-$i-$landed'),
-      tween: Tween(begin: landed && rolling ? 1.5 : 1.0, end: 1.0),
-      duration: const Duration(milliseconds: 380),
-      curve: Curves.bounceOut,
-      builder: (_, s, c) => Transform.scale(scale: s, child: c),
-      child: AnimatedScale(
-        scale: hit ? 1.15 : 1.0,
-        duration: const Duration(milliseconds: 300),
-        child: face,
-      ),
+    return AnimatedScale(
+      scale: hit ? 1.15 : 1.0,
+      duration: const Duration(milliseconds: 300),
+      child: face,
     );
   }
 
