@@ -5,6 +5,13 @@ import 'package:gundata/ui/sound_fx.dart';
 import 'package:gundata/ui/widgets/juice.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// Home scrolls on small phones: scroll the target into view, then tap.
+Future<void> tapOnHome(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+}
+
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -24,7 +31,7 @@ void main() {
     await tester.pumpWidget(const GundataApp());
     expect(find.text('Gundata'), findsOneWidget);
 
-    await tester.tap(find.text('Play with Bots'));
+    await tapOnHome(tester, find.text('Play with Bots'));
     await tester.pumpAndSettle();
     expect(find.text('Classic Gundata'), findsOneWidget);
   });
@@ -32,7 +39,7 @@ void main() {
   testWidgets('rolling without a bet shows a hint', (tester) async {
     phoneSize(tester);
     await tester.pumpWidget(const GundataApp());
-    await tester.tap(find.text('Play with Bots'));
+    await tapOnHome(tester, find.text('Play with Bots'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('ROLL 🎲'));
@@ -43,7 +50,7 @@ void main() {
   testWidgets('bet, roll, and see a result', (tester) async {
     phoneSize(tester);
     await tester.pumpWidget(const GundataApp());
-    await tester.tap(find.text('Play with Bots'));
+    await tapOnHome(tester, find.text('Play with Bots'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const ValueKey('tile-3')));
@@ -64,9 +71,9 @@ void main() {
   testWidgets('Pedda/Chinna mode opens', (tester) async {
     phoneSize(tester);
     await tester.pumpWidget(const GundataApp());
-    await tester.tap(find.text('Pedda / Chinna'));
+    await tapOnHome(tester, find.text('Pedda / Chinna'));
     await tester.pump();
-    await tester.tap(find.text('Play with Bots'));
+    await tapOnHome(tester, find.text('Play with Bots'));
     await tester.pumpAndSettle();
     expect(find.text('Pedda Bazar / Chinna Bazar'), findsOneWidget);
     expect(find.byKey(const ValueKey('tile-pedda')), findsOneWidget);
@@ -75,9 +82,9 @@ void main() {
   testWidgets('Cinema Stars theme shows original characters', (tester) async {
     phoneSize(tester);
     await tester.pumpWidget(const GundataApp());
-    await tester.tap(find.byKey(const ValueKey('theme-cinema')));
+    await tapOnHome(tester, find.byKey(const ValueKey('theme-cinema')));
     await tester.pump();
-    await tester.tap(find.text('Play with Bots'));
+    await tapOnHome(tester, find.text('Play with Bots'));
     await tester.pumpAndSettle();
     expect(find.text('Mass Hero'), findsOneWidget);
     expect(find.text('Villain'), findsOneWidget);
